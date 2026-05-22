@@ -1,0 +1,18 @@
+# requirements.txt
+# Python >= 3.9
+torch>=2.0.0
+ncps>=0.0.7        # 必须 >= 0.0.7，支持 timespans 参数
+pandas>=1.5.0
+numpy>=1.23.0
+scikit-learn>=1.2.0
+scipy>=1.9.0       # Wilcoxon 检验
+matplotlib>=3.6.0
+tensorboard>=2.11.0
+openpyxl>=3.0.10
+tqdm>=4.64.0
+pyyaml>=6.0
+filterpy>=1.4.5
+numba>=0.57.0      # EKF Mahalanobis 距离 JIT 加速
+# 阶段二额外：
+# pyulog>=0.9.0
+# huggingface_hub>=0.20.0

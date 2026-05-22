@@ -1,0 +1,124 @@
+# config_sead.yaml
+# ─── 设计原则 ──────────────────────────────────────────────────────────────
+# SEAD 数据集：~1001 条序列（训练 ~800，验证 ~200），数据量约为 ALFA 22 倍。
+# 与 ALFA 的关键区别：
+#   · 可使用更大的 batch_size（2048）和更大的 window_stride（50 步）
+#   · LNN lnn_time_stride_sec=1.0（SEAD 数据充足，1.0s 已可产生足够窗口）
+#   · Baseline 参数量设置与 ALFA 一致（同样要求 parameter-matched）
+#   · epochs=150（SEAD 数据充足，通常 50-80 epoch 已收敛）
+# ────────────────────────────────────────────────────────────────────────────
+
+dataset: uav_sead
+seed: 42
+
+# ── 训练通用 ────────────────────────────────────────────────────────────────
+epochs: 50
+batch_size: 1024
+learning_rate: 0.001
+lr_scheduler: cosine
+weight_decay: 0.0001
+
+# ── 早停 / 综合评分 ─────────────────────────────────────────────────────────
+early_stopping_patience: 999
+focal_alpha: 0.25
+focal_gamma: 2.0
+composite_far_weight: 0.3
+min_recall_threshold: 0.15
+max_far_threshold: 5.0
+es_smoothing_window: 5
+es_warmup_epochs: 15
+es_min_delta: 0.001
+smooth_only_valid_scores: true
+
+# ── 通用结构参数（旧版兼容，勿删）────────────────────────────────────────────
+lnn_units: 128
+lstm_hidden: 64
+lstm_layers: 1
+lstm_dropout: 0.1
+transformer_d_model: 32
+transformer_nhead: 4
+transformer_layers: 1
+time2vec_k: 16
+
+# ── 数据窗口 ────────────────────────────────────────────────────────────────
+sync_step_ms: 40
+window_size: 200
+window_stride: 50         # SEAD 数据充足，stride=50（2s）避免产生过多重复窗口
+fault_threshold: 0.5
+
+# ── 合成鲁棒性实验参数 ───────────────────────────────────────────────────────
+jitter_levels_ms:
+- 0
+- 2
+- 5
+- 10
+- 20
+- 50
+- 100
+- 200
+gps_dropout_rates:
+- 0.0
+- 0.2
+- 0.5
+- 0.8
+synthetic_seed: 123
+
+# ── GPS 丢包增强训练（LNN-Raw+Aug 变体）────────────────────────────────────
+# 训练时随机丢弃 GPS 事件，让 CfC 学会应对大 Δt 跳变；验证时不启用
+lnn_gps_aug_dropout_rate: 0.0  # 0.0=关闭；设为 0.3 时训练 A+aug 变体
+lnn_gps_sensor_id: 1           # SEAD GPS sensor_id（与 ALFA 相同）
+
+# ── 运行环境 ────────────────────────────────────────────────────────────────
+device: auto
+# num_workers 经反复实验得出当前硬件下最优值：ALFA=8，SEAD=4。
+# SEAD 序列更长，内存压力更大，故比 ALFA 少；若遇到 OSError/pickle 崩溃请降至 0。
+num_workers: 5
+pin_memory: true
+ekf_sigma: 3.0
+wilcoxon_alpha: 0.05
+use_compile: false
+grad_accum_steps: 1
+parse_workers: 0
+multi_gpu_folds: true
+
+# ── 阈值扫描（仅 LNN A/C 组）───────────────────────────────────────────────
+enable_threshold_sweep: true
+threshold_sweep_min: 0.15
+threshold_sweep_max: 0.85
+threshold_sweep_steps: 15
+
+# ── LNN（A/C 组）专用参数 ────────────────────────────────────────────────────
+lnn_dropout: 0.05              # SEAD数据量大（~1001条训练），轻微过拟合，不需要ALFA的0.15
+learning_rate_lnn: 0.0005
+weight_decay_lnn: 0.0005       # SEAD轻度L2即可，过强正则会阻碍缓慢收敛
+focal_alpha_lnn: 0.5
+lr_scheduler_lnn: cosine       # SEAD缓慢稳定收敛，不需要warm restart，plain cosine即可
+                                # warm restart 在 ep60 重置 LR，反而打断自然收敛
+lnn_use_time_window: true
+lnn_window_sec: 8.0
+lnn_max_events_per_window: 300         # 从 200 增至 300：更完整的事件状态历史
+lnn_min_events_per_window: 32
+lnn_lookback_events: 150       # ~1.5s GPS预热，确保低频传感器在窗口起始时已有观测记录
+lnn_add_observed_mask: true
+lnn_add_sensor_id: true
+lnn_add_age_since_update: true
+lnn_use_latest_state: true
+lnn_age_max_sec: 8.0
+lnn_dt_clip_sec: 0.2
+lnn_dt_scale: 1.0
+lnn_time_stride_sec: 1.0
+
+# ── Baseline（B/D/E/G/H 组）专用参数 ─────────────────────────────────────────
+# 参数量设置与 ALFA 一致：SEAD 数据量大，baseline 不会过拟合
+learning_rate_baselines: 0.001
+weight_decay_baselines: 0.0001
+focal_alpha_baselines: 0.25
+focal_gamma_baselines: 2.0
+baseline_lstm_hidden: 128      # LSTM ~77.6K，与 LNN 92K 量级对齐
+baseline_lstm_layers: 1
+baseline_grud_layers: 1
+baseline_dropout: 0.1
+baseline_transformer_d_model: 64   # Transformer ~67.5K
+baseline_transformer_nhead: 4
+baseline_transformer_layers: 1
+baseline_time2vec_k: 32

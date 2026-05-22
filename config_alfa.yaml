@@ -1,0 +1,135 @@
+# config_alfa.yaml
+# ─── 设计原则 ──────────────────────────────────────────────────────────────
+# 1. 参数量对齐（parameter-matched）：
+#      LNN A/C 组 input=73, units=128 → ~92K 参数
+#      Baseline 目标区间 60-85K（与 LNN 量级对齐，可在论文中声明 parameter-matched）
+#        LSTM(B):               hidden=128, L=1 → ~77.6K
+#        GRU-D(D):              hidden=128, L=1 → ~86K
+#        GRU(E):                hidden=128, L=1 → ~57.7K（GRU gate 少于 LSTM）
+#        Transformer(G):        d=64, heads=4, L=1 → ~67.5K
+#        Time2Vec-Transformer(H): d=64, heads=4, L=1, k=32 → ~68K
+#
+# 2. 损失函数独立配置：
+#      Baseline 使用 focal_alpha=0.25（标准值）
+#      LNN 使用 focal_alpha=0.45（补偿 CfC 对少数故障样本的低敏感性；
+#             从 0.5 降至 0.45 是为了缓解 A 组 FAR 长期贴近 5% 上限的问题）
+#
+# 3. 窗口对齐：
+#      B/D/E/G 同步基线：200 步 × 0.04s = 8 秒
+#      LNN：lnn_window_sec=8.0，lnn_time_stride_sec=0.5s
+#           （stride 从 1.0→0.5 使训练窗口数从 ~6K 增至 ~12K，与 B 组 ~15K 更接近）
+# ────────────────────────────────────────────────────────────────────────────
+
+dataset: alfa
+seed: 42
+
+# ── 训练通用 ────────────────────────────────────────────────────────────────
+epochs: 400
+batch_size: 256
+learning_rate: 0.001
+lr_scheduler: cosine
+weight_decay: 0.0001
+
+# ── 早停 / 综合评分 ─────────────────────────────────────────────────────────
+early_stopping_patience: 999        # 从 40 增至 60：配合 warm restarts 第二周期
+focal_alpha: 0.25
+focal_gamma: 2.0
+composite_far_weight: 0.3          # 从 0.5 降至 0.3：适度降低 FAR 惩罚权重
+min_recall_threshold: 0.15
+max_far_threshold: 5.0
+es_smoothing_window: 5
+es_warmup_epochs: 15
+es_min_delta: 0.001
+smooth_only_valid_scores: true
+
+# ── 通用结构参数（旧版兼容，baseline 部分 fallback 至此，勿删）──────────────
+lnn_units: 128
+lstm_hidden: 64
+lstm_layers: 1
+lstm_dropout: 0.1
+transformer_d_model: 32
+transformer_nhead: 4
+transformer_layers: 1
+time2vec_k: 16
+
+# ── 数据窗口 ────────────────────────────────────────────────────────────────
+sync_step_ms: 40
+window_size: 200          # 同步基线：200 步 × 0.04s = 8 秒
+window_stride: 10         # 同步基线滑窗步长（10 步 = 0.4s）
+fault_threshold: 0.5
+
+# ── 合成鲁棒性实验参数 ───────────────────────────────────────────────────────
+jitter_levels_ms:
+- 0
+- 2
+- 5
+- 10
+- 20
+- 50
+- 100
+- 200
+gps_dropout_rates:
+- 0.0
+- 0.2
+- 0.5
+- 0.8
+synthetic_seed: 123
+
+# ── GPS 丢包增强训练（LNN-Raw+Aug 变体）────────────────────────────────────
+lnn_gps_aug_dropout_rate: 0.0  # 0.0=关闭；设为 0.3 时训练 A+aug 变体
+lnn_gps_sensor_id: 1           # ALFA GPS_global sensor_id
+
+# ── 运行环境 ────────────────────────────────────────────────────────────────
+device: auto
+# num_workers 经反复实验得出当前硬件下最优值：ALFA=8，SEAD=4。
+# Windows 多进程 spawn 模式下不宜过大；若遇到 OSError/pickle 崩溃请降至 0。
+num_workers: 8
+pin_memory: true
+ekf_sigma: 3.0
+wilcoxon_alpha: 0.05
+use_compile: false
+grad_accum_steps: 1
+parse_workers: 0
+multi_gpu_folds: true
+
+# ── 阈值扫描（仅 LNN A/C 组）───────────────────────────────────────────────
+enable_threshold_sweep: true
+threshold_sweep_min: 0.15
+threshold_sweep_max: 0.85
+threshold_sweep_steps: 25      # 从 15 增至 25：间隔 0.029，细化最优阈值搜索
+
+# ── LNN（A/C 组）专用参数 ────────────────────────────────────────────────────
+lnn_dropout: 0.15              # 从 0.05 增至 0.15：92K参数/36序列，需要更强正则
+learning_rate_lnn: 0.0005
+weight_decay_lnn: 0.001        # LNN 专用 L2 正则（Adam weight_decay），配合 dropout
+focal_alpha_lnn: 0.5           # 恢复 0.5：实测比 0.45 高 0.008 composite
+lr_scheduler_lnn: cosine_warmrestart
+lr_warmrestart_T0: 50          # 从 60 降至 50：等长周期，6次有效重启（原 T_mult=2 实质只有1次）
+lr_warmrestart_Tmult: 1        # 从 2 改为 1：等长周期，每次50ep都有完整收敛机会
+lnn_use_time_window: true
+lnn_window_sec: 8.0
+lnn_max_events_per_window: 300         # 从 200 增至 300：每窗口更多事件=更完整状态历史
+lnn_min_events_per_window: 32
+lnn_lookback_events: 150       # 从 50 增至 150：~1.5s 预热，确保 GPS 等低频传感器有观测记录
+lnn_add_observed_mask: true
+lnn_add_sensor_id: true
+lnn_add_age_since_update: true
+lnn_use_latest_state: true
+lnn_age_max_sec: 8.0
+lnn_dt_clip_sec: 0.2
+lnn_dt_scale: 1.0
+lnn_time_stride_sec: 0.5       # 训练窗口数翻倍
+
+# ── Baseline（B/D/E/G/H 组）专用参数 ─────────────────────────────────────────
+learning_rate_baselines: 0.001
+weight_decay_baselines: 0.0001
+focal_alpha_baselines: 0.25
+focal_gamma_baselines: 2.0
+baseline_lstm_hidden: 128      # 从 64 扩大：LSTM ~77.6K，与 LNN 92K 量级对齐
+baseline_lstm_layers: 1        # 单层：ALFA 数据集小（36条训练），多层易过拟合
+baseline_grud_layers: 1
+baseline_dropout: 0.1
+baseline_transformer_d_model: 64   # 从 32 扩大：Transformer ~67.5K
+baseline_transformer_nhead: 4
+baseline_transformer_layers: 1
+baseline_time2vec_k: 32            # 从 16 扩大：H 组时间嵌入维度翻倍
